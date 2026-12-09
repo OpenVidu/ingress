@@ -250,6 +250,17 @@ func (p *Pipeline) onParamsReady(kind types.StreamKind, gPad gst.Pad) {
 		// sync state
 		bin.SyncStateWithParent()
 
+		// BEGIN OPENVIDU BLOCK
+		// Give the new output's sink the pipeline latency before its first
+		// buffer, which this probe is holding: adding the output no longer
+		// takes the pipeline through PAUSED, where that used to happen (see
+		// newOutput). A sink left at no latency renders as soon as it gets a
+		// buffer, so the output that started first sets the output
+		// synchronizer's timeline and the other one's first samples arrive
+		// after it and are dropped as late. messageWatch follows the latency
+		// changes posted later, the encoders' among them.
+		p.pipeline.RecalculateLatency()
+		// END OPENVIDU BLOCK
 		return gst.PadProbeRemove
 	})
 }
@@ -361,6 +372,20 @@ func resolveRunError(err error, recorded <-chan error) error {
 }
 
 func (p *Pipeline) messageWatch(msg *gst.Message) bool {
+	// BEGIN OPENVIDU BLOCK
+	// The output sinks are not async (see newOutput), so adding an output no
+	// longer takes the pipeline back through PAUSED, the transition where it
+	// computed the latency and gave it to every sink. onParamsReady does it
+	// when it links an output; elements post this message when they set or
+	// change their latency afterwards, the encoders of a new output among
+	// them, and recalculating keeps every sink on the latency of the slowest
+	// branch, so that the audio and video of one instant reach the output
+	// synchronizer together.
+	if msg.Type() == gst.MessageLatency {
+		p.pipeline.RecalculateLatency()
+		return true
+	}
+	// END OPENVIDU BLOCK
 	switch msg.Type() {
 	case gst.MessageEOS:
 		// EOS received - close and return

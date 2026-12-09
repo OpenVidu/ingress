@@ -393,6 +393,23 @@ func newOutput(outputSync *utils.TrackOutputSynchronizer, isPlayingTooSlow func(
 	}
 	sink := sinkElement.(gstapp.AppSink)
 
+	// BEGIN OPENVIDU BLOCK
+	// Outputs are added to a pipeline that is already PLAYING, and an async
+	// sink makes it lose its state until that sink prerolls. An output added in
+	// that window is synced to PAUSED, so its sink blocks once it prerolls.
+	// When that is the audio sink and the video one has not prerolled yet,
+	// which drops every buffer until its track is published, the demuxer stops
+	// on the full audio queue of decodebin3's multiqueue (limited by time
+	// only, so it never grows) and the video sink never gets a buffer: the
+	// pipeline stays PAUSED and the session publishes both tracks and sends
+	// nothing. A sink that is not async never takes the pipeline out of
+	// PLAYING; it still syncs to the clock, with the latency that the
+	// Pipeline gives it when it links the output (onParamsReady) and keeps up
+	// to date (messageWatch), which the PAUSED round trip used to do.
+	if err = gstutil.SetProperty(sinkElement, "async", false); err != nil {
+		return nil, err
+	}
+	// END OPENVIDU BLOCK
 	if log == nil {
 		log = logger.GetLogger().WithValues("kind", "output")
 	}
