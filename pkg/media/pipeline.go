@@ -72,6 +72,9 @@ type Pipeline struct {
 	// is built exactly once now that its caps can arrive from two places.
 	audioParamsClaimed atomic.Bool
 	videoParamsClaimed atomic.Bool
+	// Held by distributeLatency (pipeline_openvidu.go), which runs on the
+	// streaming threads and on the main loop.
+	latencyLock sync.Mutex
 	// END OPENVIDU BLOCK
 
 	pipelineErr chan error
@@ -258,8 +261,11 @@ func (p *Pipeline) onParamsReady(kind types.StreamKind, gPad gst.Pad) {
 		// buffer, so the output that started first sets the output
 		// synchronizer's timeline and the other one's first samples arrive
 		// after it and are dropped as late. messageWatch follows the latency
-		// changes posted later, the encoders' among them.
-		p.pipeline.RecalculateLatency()
+		// changes posted later, the encoders' among them. Never with
+		// RecalculateLatency here: it takes the pipeline's state lock, which a
+		// shutdown holds while it waits for this thread (distributeLatency,
+		// pipeline_openvidu.go).
+		p.distributeLatency()
 		// END OPENVIDU BLOCK
 		return gst.PadProbeRemove
 	})
@@ -380,9 +386,13 @@ func (p *Pipeline) messageWatch(msg *gst.Message) bool {
 	// change their latency afterwards, the encoders of a new output among
 	// them, and recalculating keeps every sink on the latency of the slowest
 	// branch, so that the audio and video of one instant reach the output
-	// synchronizer together.
+	// synchronizer together. Not once a shutdown has been requested: the
+	// latency no longer matters, and this thread has to stay free to quit the
+	// loop if the pipeline freezes on its way to NULL (SendEOS).
 	if msg.Type() == gst.MessageLatency {
-		p.pipeline.RecalculateLatency()
+		if !p.closed.IsBroken() {
+			p.distributeLatency()
+		}
 		return true
 	}
 	// END OPENVIDU BLOCK
