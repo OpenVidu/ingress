@@ -133,6 +133,12 @@ func NewInput(ctx context.Context, p *params.Params, g *stats.LocalMediaStatsGat
 
 		decodeBin.Connect("pad-added", i.onPadAdded)
 
+		// BEGIN OPENVIDU BLOCK
+		// decodebin3 may look for the decoder of a stream before it has the
+		// stream's parsed caps, and find none (input_openvidu.go).
+		storeParsedCapsOnStreams(decodeBin)
+		// END OPENVIDU BLOCK
+
 		if err = gstutil.Link(src, decodeBin); err != nil {
 			return nil, err
 		}
