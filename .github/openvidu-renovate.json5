@@ -1,0 +1,88 @@
+// Dependencies of OpenVidu/ingress: which ones are updated, and how.
+//
+// The central dependency automation of OpenVidu runs Renovate with this file. The Renovate and
+// Dependabot apps of GitHub do not read it, and the automation does not read renovate.json,
+// which is LiveKit's. Every dependency has one of these types, in `dependencyDashboardCategory`:
+//
+//   1 production    ends inside an artifact that OpenVidu ships: the openvidu/ingress image
+//   2 manual        new versions are only reported: a person starts the update. None here
+//   3 development   everything else. New versions are merged on their own when the tests pass
+//
+// This repository is a fork of livekit/ingress. What LiveKit brings (go.mod, the GStreamer of
+// .gst-version, golangci-lint, the workflows) moves when the fork is synced with a LiveKit
+// release, so the first rule leaves everything out and the next ones bring back what OpenVidu
+// adds, and what OpenVidu keeps current between syncs: the Go that builds ingress (.go-version),
+// which ends in our image, and the actions of the two test workflows, which run in this fork.
+// A sync that conflicts on those takes the higher version.
+//
+// Major versions are only reported, whatever the type. A dependency that matches no rule has
+// no type, and the automation reports it.
+//
+// The last rule that matches a dependency wins.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+
+  // The automation reads .go-version with a manager of its own, shared by the forks of LiveKit.
+
+  postUpdateOptions: ["gomodTidy"],
+
+  packageRules: [
+    // --- Left out: what LiveKit brings ----------------------------------------------------
+    {
+      description: "Everything, unless a rule below brings it back",
+      matchPackageNames: ["*"],
+      enabled: false,
+    },
+
+    // --- Type 1 ---------------------------------------------------------------------------
+    {
+      description: "The Go that builds ingress: .go-version, which the Dockerfiles read",
+      matchManagers: ["custom.regex"],
+      matchFileNames: [".go-version"],
+      matchDepNames: ["golang"],
+      enabled: true,
+      dependencyDashboardCategory: "1 production",
+    },
+    {
+      // The golangci-lint of the test image (LINT_VERSION in build/test/Dockerfile, LiveKit's
+      // line) must be built with a Go at least as new as .go-version, or it panics: the image
+      // of the tests fails to build until both move.
+      description: "A new minor of Go: a person moves it with golangci-lint, once a release of it is built with that Go",
+      matchDepNames: ["golang"],
+      matchUpdateTypes: ["minor"],
+      dependencyDashboardApproval: true,
+    },
+    {
+      // Without it, Renovate offers only the newest version, the minor that waits for a person,
+      // and a patch of the current minor (a security fix of Go) would never be offered.
+      description: "Go: a patch of the current minor is offered apart from the next minor",
+      matchDepNames: ["golang"],
+      separateMinorPatch: true,
+    },
+
+    // --- Type 3 ---------------------------------------------------------------------------
+    {
+      // In the OPENVIDU BLOCK of build/test/Dockerfile, for test/url_openvidu.go.
+      description: "The RTSP server and the ffmpeg of the OpenVidu integration cases",
+      matchManagers: ["dockerfile"],
+      matchFileNames: ["build/test/Dockerfile"],
+      matchDepNames: ["bluenviron/mediamtx", "mwader/static-ffmpeg"],
+      enabled: true,
+      dependencyDashboardCategory: "3 development",
+    },
+    {
+      // The other workflows are LiveKit's: they build its main branch, publish its releases or
+      // notify its Slack.
+      description: "The actions of the Test and Integration Test workflows, which run in this fork",
+      matchManagers: ["github-actions"],
+      matchFileNames: [".github/workflows/test.yaml", ".github/workflows/test-integration.yaml"],
+      enabled: true,
+      dependencyDashboardCategory: "3 development",
+    },
+    {
+      description: "Labels of the GitHub runners, changed by hand",
+      matchDepTypes: ["github-runner"],
+      enabled: false,
+    },
+  ],
+}
